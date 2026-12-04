@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verificar exámenes recibidos</title>
+<link rel="stylesheet" href="../css/estilo.css">
+</head>
+<body>
+<div id="app">
+<section class="tarjeta">
+  <h1>Verificar exámenes recibidos</h1>
+  <p>Cargá los exámenes que te llegaron por correo (el adjunto <code>.json</code> de cada correo), o pegá abajo el contenido de la columna "Examen completo" de la planilla de envíos (uno por línea). La página vuelve a corregir cada examen desde cero con su variante y compara la nota con la que vio el estudiante. Nada sale de tu computadora.</p>
+  <p><input type="file" id="arch" accept=".json,application/json" multiple></p>
+  <p><textarea id="pegado" rows="4" style="width:100%" placeholder="…o pegá aquí uno o varios exámenes (uno por línea)"></textarea><br><button id="revisar">Corregir lo pegado</button></p>
+  <div id="res"></div>
+  <p><button id="csv" class="primario" hidden>⬇ Descargar planilla (CSV)</button></p>
+</section>
+</div>
+<script src="../js/util.js"></script>
+<script src="../js/planilla.js"></script>
+<script src="../js/simuladores.js"></script>
+<script src="../js/teoria.js"></script>
+<script src="../js/banco.js"></script>
+<script src="../js/motor.js"></script>
+<script>
+(function () {
+  const filas = [];
+  const esc = U.esc;
+  document.getElementById('arch').addEventListener('change', async (e) => {
+    const lista = []; for (const f of e.target.files) lista.push({ nombre: f.name, texto: await f.text() }); procesar(lista);
+  });
+  document.getElementById('revisar').addEventListener('click', () => {
+    procesar(document.getElementById('pegado').value.split(/\r?\n/).map(x => x.trim()).filter(Boolean).map((t, i) => ({ nombre: 'pegado ' + (i + 1), texto: t.replace(/^"|"$/g, '').replace(/""/g, '"') })));
+  });
+  function procesar(lista) {
+    filas.length = 0;
+    for (const f of lista) {
+      try {
+        const ex = JSON.parse(f.texto);
+        if (ex.formato !== 'examen-informatica-aplicada') throw 'no es un examen de Informática Aplicada';
+        const r = Examen.calcular(ex);
+        const s = Examen.sortear(ex.semilla);
+        const ordenOk = JSON.stringify(s) === JSON.stringify(ex.orden);
+        const declarada = ex.resultado ? ex.resultado.nota : null;
+        const min = ex.fin ? Math.round((ex.fin - ex.inicio) / 60000) : null;
+        const alertas = [];
+        if (!ex.terminado) alertas.push('no entregado');
+        if (!ordenOk) alertas.push('sorteo alterado');
+        if (declarada !== null && declarada !== r.nota) alertas.push('la nota que vio (' + declarada + ') no coincide');
+        if (min !== null && min > Examen.CONFIG.duracionMin + 2) alertas.push('duró ' + min + ' min');
+        if (ex.version !== Examen.CONFIG.version) alertas.push('versión distinta (' + ex.version + ')');
+        filas.push({ archivo: f.nombre, nombre: ex.nombre, grupo: ex.grupo, ctt: ex.ctt, variante: ex.semilla, min, teoria: r.ptsTeoria, practica: r.ptsPractica, total: r.total, nota: r.nota, alertas: alertas.join('; '), detalle: r.practicas.map((p, i) => 'P' + (i + 1) + ' ' + p.titulo + ': ' + U.num(p.sobre10, 1) + '/10').join(' | ') });
+      } catch (err) { filas.push({ archivo: f.nombre, alertas: 'No se pudo leer: ' + err }); }
+    }
+    document.getElementById('res').innerHTML = `<table class="tabla-doc"><tr><th>Estudiante</th><th>Grupo</th><th>Variante</th><th>Min.</th><th>Teoría /30</th><th>Práctica /70</th><th>Total /100</th><th>Nota</th><th>Observaciones</th></tr>${filas.map(x => `<tr title="${esc(x.detalle || '')}"><td>${esc(x.nombre || x.archivo)}</td><td>${esc(x.grupo || '')}</td><td>${esc(x.variante || '')}</td><td>${x.min ?? ''}</td><td>${x.teoria !== undefined ? U.num(x.teoria, 1) : ''}</td><td>${x.practica !== undefined ? U.num(x.practica, 1) : ''}</td><td>${x.total !== undefined ? U.num(x.total, 1) : ''}</td><td><b>${x.nota ?? ''}</b></td><td class="${x.alertas ? 'alerta' : ''}">${esc(x.alertas || 'ok')}</td></tr>`).join('')}</table><p class="peq">Pasá el mouse por una fila para ver el puntaje de cada práctica.</p>`;
+    document.getElementById('csv').hidden = !filas.length;
+  }
+  document.getElementById('csv').addEventListener('click', () => {
+    const cab = ['archivo', 'nombre', 'grupo', 'ctt', 'variante', 'min', 'teoria', 'practica', 'total', 'nota', 'alertas', 'detalle'];
+    const csv = '﻿' + [cab.join(';')].concat(filas.map(x => cab.map(k => '"' + String(x[k] ?? '').replace(/"/g, '""').replace(/\./g, k === 'teoria' || k === 'practica' || k === 'total' ? ',' : '.') + '"').join(';'))).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'notas-examen-informatica-aplicada.csv'; a.click();
+  });
+})();
+</script>
+</body>
+</html>
