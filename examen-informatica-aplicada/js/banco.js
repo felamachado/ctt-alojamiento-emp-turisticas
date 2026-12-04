@@ -6,9 +6,7 @@
   const U = G.U, P = G.Planilla, S = G.Sim, esc = U.esc;
 
   // ------------------------------------------------------------------ TEORÍA
-  // La primera opción es siempre la correcta (se mezclan al mostrarlas).
   // El banco teórico está codificado en js/teoria.js (se genera desde fuente/teoria.json, que no se publica).
-  // La primera opción de cada pregunta es la correcta (se mezclan al mostrarlas).
   const TEORIA = (function () {
     const cod = G.TEORIA_COD, clave = 'utu-informatica-aplicada';
     const bin = typeof atob === 'function' ? atob(cod) : Buffer.from(cod, 'base64').toString('binary');

@@ -13,6 +13,9 @@
     pesoTeoria: 30,           // puntos de la parte teórica (sobre 100)
     pesoPractica: 70,         // puntos de la parte práctica (sobre 100)
     notaAprobacion: null,     // la define el docente (por ejemplo 6). Si es null no se muestra "aprobado".
+    docente: 'Felipe Machado',            // aparece en el acta (PDF) que llega por correo
+    institucion: 'DGETP - UTU',
+    asignatura: 'Informática Aplicada',
     claveDocente: 'nuevo',    // para empezar otro examen en la misma computadora
     // Dirección del script de Google (Apps Script) que recibe el examen y se lo manda por correo al docente.
     // Se obtiene al implementar fuente/envio_apps_script.gs (ver fuente/LEEME_ENVIO.md). Vacío = envío sin configurar.
@@ -83,8 +86,8 @@
           <li>Podés moverte entre las partes y volver a cualquier ejercicio. Todo se guarda solo en esta computadora.</li>
           <li>Cuando termines, tocá <b>Enviar examen</b>: le llega a tu docente y vos ves tu nota, de 1 a 12. Si se termina el tiempo, se envía solo.</li></ul></div>
         <form class="form-inicio">
-          <label>Nombre y apellido <input name="nombre" required autocomplete="off"></label>
-          <label>Grupo <input name="grupo" autocomplete="off"></label>
+          <label>Nombre y apellido completos <input name="nombre" required minlength="5" autocomplete="off"></label>
+          <label>Grupo <input name="grupo" required autocomplete="off" placeholder="por ejemplo 2.º A"></label>
           <label>Tecnicatura <select name="ctt" required><option value="">Elegí…</option><option>CTT Gestión de Alojamiento</option><option>CTT Gestión de Empresas Turísticas</option></select></label>
           <button class="primario grande" type="submit">Comenzar el examen</button>
         </form>
@@ -208,26 +211,104 @@
       (E.filtros || []).forEach((f, i) => L.push(`Filtro ${i + 1}: ${esc(JSON.stringify(f))}`));
     } else if (inst.herramienta === 'drive') {
       const I = E.items || [], nom = (id) => id === 'raiz' ? 'Mi unidad' : ((I.find(x => x.id === id) || {}).nombre || id);
-      I.forEach(i => L.push(`${i.tipo === 'carpeta' ? '📁' : '•'} ${esc(i.nombre)} — en ${esc(nom(i.padre))}${(E.compartidos || {})[i.id] && E.compartidos[i.id].length ? ' — compartido con ' + esc(E.compartidos[i.id].map(p => p.email + ' (' + p.rol + ')').join(', ')) : ''}${(E.acceso || {})[i.id] === 'enlace' ? ' — abierto con enlace' : ''}`));
+      I.forEach(i => L.push(`${i.tipo === 'carpeta' ? 'Carpeta' : 'Archivo'} «${esc(i.nombre)}» — en ${esc(nom(i.padre))}${(E.compartidos || {})[i.id] && E.compartidos[i.id].length ? ' — compartido con ' + esc(E.compartidos[i.id].map(p => p.email + ' (' + p.rol + ')').join(', ')) : ''}${(E.acceso || {})[i.id] === 'enlace' ? ' — abierto con enlace' : ''}`));
     } else if (inst.herramienta === 'docs') {
       (E.estilos || []).forEach((st, i) => { if (st !== 'normal') L.push(`${esc(st)}: ${esc(D.parrafos[i].texto)}`); }); L.push('Índice: ' + (E.indice ? 'insertado' : 'no'));
     } else if (inst.herramienta === 'mapa') { L.push('Respuestas: ' + esc(JSON.stringify(E.respuestas || {}))); }
     return L.length ? '<ul>' + L.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<p><i>No trabajó en esta práctica.</i></p>';
   }
+  // ---- Acta del examen (el script de Google la convierte en el PDF que llega al docente, apto para bedelía) ----
+  const PALABRAS = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce'];
+  const TZ = 'America/Montevideo';
+  function fecha(ms) { return ms ? new Date(ms).toLocaleDateString('es-UY', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'; }
+  function hora(ms) { return ms ? new Date(ms).toLocaleTimeString('es-UY', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }) : '—'; }
+  // Planilla dibujada como tabla: con los datos dados y lo que escribió el estudiante (valor y, debajo, la fórmula).
+  function hojaHTML(D, E) {
+    const h = B.hojaDe(D, E), bloq = new Set(D.bloqueadas), c = (E && E.celdas) || {}, P = G.Planilla;
+    let ultF = 0, ultC = 0;
+    for (let f = 0; f < D.filas; f++) for (let k = 0; k < D.cols; k++) { const ref = P.armar(k, f); if ((h.celdas[ref] && h.celdas[ref].raw) || Object.keys(h.fmt(ref)).length) { ultF = Math.max(ultF, f); ultC = Math.max(ultC, k); } }
+    let t = '<table class="hoja"><tr><th></th>';
+    for (let k = 0; k <= ultC; k++) t += `<th>${P.colLetra(k)}</th>`;
+    t += '</tr>';
+    for (let f = 0; f <= ultF; f++) {
+      t += `<tr><th>${f + 1}</th>`;
+      for (let k = 0; k <= ultC; k++) {
+        const ref = P.armar(k, f), fm = h.fmt(ref), v = h.valor(ref), raw = (h.celdas[ref] && h.celdas[ref].raw) || '';
+        const est = [fm.negrita ? 'font-weight:bold' : '', fm.fondo ? 'background:#dde7f3' : '', fm.alin ? 'text-align:' + ({ izq: 'left', centro: 'center', der: 'right' }[fm.alin] || fm.alin) : (typeof v === 'number' ? 'text-align:right' : ''), fm.bordes ? 'border:1.5px solid #000' : ''].filter(Boolean).join(';');
+        const editable = !bloq.has(ref) && raw, suyo = !!E && editable;
+        t += `<td class="${bloq.has(ref) ? 'dato' : suyo ? 'suyo' : ''}" style="${est}">${esc(raw === '' ? '' : P.mostrar(v, fm))}${editable && String(raw).trim().startsWith('=') ? `<div class="form">${esc(raw)}</div>` : ''}</td>`;
+      }
+      t += '</tr>';
+    }
+    t += '</table>';
+    const fm = Object.keys(c).filter(k => c[k].fmt && Object.keys(c[k].fmt).length);
+    return t + `<p class="peq">Celdas grises: datos dados. Celdas con borde azul: lo que escribió el estudiante (valor y, debajo, la fórmula).${fm.length ? ' Formato aplicado en: ' + esc(fm.join(', ')) + '.' : ''}</p>`;
+  }
   function informeHTML(ex, r) {
     r = r || calcular(ex);
-    const min = ex.fin ? Math.round((ex.fin - ex.inicio) / 60000) : '';
-    let h = `<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11pt;color:#222}h1{font-size:16pt;margin:0}h2{font-size:13pt;border-bottom:1px solid #999;margin-top:18px}h3{font-size:11.5pt;margin:12px 0 4px}table{border-collapse:collapse}td,th{border:1px solid #999;padding:3px 6px;text-align:left;vertical-align:top}.ok{color:#1e7b34}.mal{color:#b3261e}.peq{font-size:9pt;color:#555}code{font-family:monospace}</style></head><body>`;
-    h += `<h1>Examen de Informática Aplicada</h1><p><b>${esc(ex.nombre)}</b> · ${esc(ex.grupo || '')} · ${esc(ex.ctt || '')}<br><span class="peq">Variante ${esc(ex.semilla)} · inicio ${new Date(ex.inicio).toLocaleString('es-UY')} · ${min} minutos</span></p>`;
-    h += `<table><tr><th>Nota (1 a 12)</th><td><b style="font-size:14pt">${r.nota}</b></td></tr><tr><th>Teoría</th><td>${U.num(r.ptsTeoria, 1)} / ${CONFIG.pesoTeoria}</td></tr><tr><th>Práctica</th><td>${U.num(r.ptsPractica, 1)} / ${CONFIG.pesoPractica}</td></tr><tr><th>Total</th><td>${U.num(r.total, 1)} / 100</td></tr></table>`;
-    h += '<h2>Parte teórica</h2>';
-    r.teoria.forEach((t, i) => { const q = B.TEORIA.find(x => x.id === t.id), a = ex.teoria[t.id]; h += `<h3>${i + 1}. ${esc(q.texto)}</h3><p>Respuesta: ${a === undefined || a === null ? '<i>sin responder</i>' : esc(q.op[a])} — <b class="${t.ok ? 'ok' : 'mal'}">${t.ok ? 'correcta' : 'incorrecta'}</b>${t.ok ? '' : ` <span class="peq">(correcta: ${esc(q.op[0])})</span>`}</p>`; });
-    h += '<h2>Parte práctica</h2>';
-    r.practicas.forEach((p, i) => {
-      const inst = instancia(ex.semilla, p.id);
-      h += `<h3>Práctica ${i + 1}: ${esc(p.titulo)} — ${U.num(p.sobre10, 1)} / 10</h3><div class="peq">${inst.consigna.replace(/<p class="peq">[\s\S]*?<\/p>/g, '')}</div><p><b>Lo que hizo:</b></p>${trabajo(inst, ex.practicas[p.id])}`;
-      h += '<table><tr><th>Criterio</th><th>Puntos</th></tr>' + p.criterios.map(c => `<tr><td>${esc(c.texto)}</td><td class="${c.pts >= c.max - 1e-9 ? 'ok' : 'mal'}">${U.num(c.pts, 1)} / ${U.num(c.max, 1)}</td></tr>`).join('') + '</table>';
+    const min = ex.fin ? Math.round((ex.fin - ex.inicio) / 60000) : '—';
+    const apro = CONFIG.notaAprobacion ? (r.nota >= CONFIG.notaAprobacion ? 'Aprobado' : 'No aprobado') : '';
+    let h = `<html><head><meta charset="utf-8"><title>Examen ${esc(CONFIG.asignatura)} - ${esc(ex.nombre)}</title><style>
+@page{size:A4;margin:16mm 15mm}
+body{font-family:Arial,Helvetica,sans-serif;font-size:10.5pt;color:#000;line-height:1.35}
+h1{font-size:15pt;margin:0 0 2px;text-align:center}
+.inst{text-align:center;font-size:10pt;margin:0;letter-spacing:.5px}
+h2{font-size:12.5pt;border-bottom:1.5px solid #000;padding-bottom:2px;margin:20px 0 8px}
+h3{font-size:11pt;margin:14px 0 4px}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #777;padding:3px 6px;text-align:left;vertical-align:top}
+.datos th{width:30%;background:#f0f0f0}
+.nota{border:2px solid #000;margin:12px 0;padding:8px 12px}
+.nota .n{font-size:26pt;font-weight:bold}
+.resumen th,.resumen td{text-align:center}
+.preg{page-break-inside:avoid;margin:0 0 8px}
+.preg ol{margin:2px 0 2px 0;padding-left:22px}
+.preg li{margin:1px 0}
+.elegida{font-weight:bold}
+.marca{font-size:9pt;font-weight:bold;margin-left:6px}
+.ok{color:#14632a}.mal{color:#a11a12}
+.peq{font-size:8.5pt;color:#444}
+.cons{border-left:3px solid #999;padding:2px 0 2px 10px;margin:4px 0 8px}
+table.hoja{width:auto;font-size:8.5pt;margin:4px 0}
+table.hoja th{background:#eee;text-align:center;font-weight:normal;color:#444}
+table.hoja td{min-width:46px}
+table.hoja td.dato{background:#f2f2f2}
+table.hoja td.suyo{border:1.5px solid #1f4e9a}
+.form{font-family:monospace;font-size:7.5pt;color:#1f4e9a}
+.crit,.preg,table.hoja{page-break-inside:avoid}
+.crit td:last-child{width:22%;text-align:right;white-space:nowrap}
+.firma{margin-top:36px}
+.firma td{border:none;padding-top:30px;width:50%}
+.firma span{display:block;border-top:1px solid #000;width:85%;padding-top:2px;font-size:9pt}
+</style></head><body>`;
+    h += `<p class="inst">${esc(CONFIG.institucion)}</p><h1>Examen de ${esc(CONFIG.asignatura)}</h1>`;
+    h += `<table class="datos" style="margin-top:10px"><tr><th>Estudiante</th><td><b>${esc(ex.nombre)}</b></td></tr><tr><th>Tecnicatura</th><td>${esc(ex.ctt || '—')}</td></tr><tr><th>Grupo</th><td>${esc(ex.grupo || '—')}</td></tr><tr><th>Docente</th><td>${esc(CONFIG.docente)}</td></tr><tr><th>Fecha</th><td>${fecha(ex.inicio)}</td></tr><tr><th>Hora</th><td>Comienzo ${hora(ex.inicio)} · Entrega ${hora(ex.fin)} (${min} minutos de ${CONFIG.duracionMin})</td></tr><tr><th>Variante del examen</th><td>${esc(ex.semilla)}</td></tr></table>`;
+    h += `<div class="nota">Nota final (escala de 1 a 12): <span class="n">${r.nota}</span> <b>(${PALABRAS[r.nota] || ''})</b>${apro ? ' · ' + apro : ''}</div>`;
+    h += `<table class="resumen"><tr><th>Parte teórica</th><th>Parte práctica</th><th>Total</th></tr><tr><td>${U.num(r.ptsTeoria, 1)} / ${CONFIG.pesoTeoria}</td><td>${U.num(r.ptsPractica, 1)} / ${CONFIG.pesoPractica}</td><td><b>${U.num(r.total, 1)} / 100</b></td></tr></table>`;
+    h += `<p class="peq">Puntaje por ejercicio: ${r.practicas.map((p, i) => 'Práctica ' + (i + 1) + ' ' + U.num(p.sobre10, 1) + '/10').join(' · ')}. Conversión a nota: ${CONFIG.escala === 'lineal' ? 'lineal, 0 % = 1 y 100 % = 12' : 'con el 6 en el 60 %'}.</p>`;
+    // Parte teórica: cada pregunta con todas sus opciones en el orden en que el estudiante las vio.
+    const ptsP = CONFIG.pesoTeoria / r.teoria.length;
+    h += `<h2>Parte teórica (${CONFIG.pesoTeoria} puntos: ${r.teoria.length} preguntas de ${U.num(ptsP, 0)} puntos)</h2>`;
+    r.teoria.forEach((t, i) => {
+      const q = B.TEORIA.find(x => x.id === t.id), a = ex.teoria[t.id], ord = ordenOpciones(ex.semilla, t.id);
+      h += `<div class="preg"><b>${i + 1}. ${esc(q.texto)}</b><ol type="a">` + ord.map(o => `<li class="${o === a ? 'elegida' : ''}">${esc(q.op[o])}${o === a ? ' <span class="marca">◀ su respuesta</span>' : ''}${o === 0 ? ' <span class="marca ok">✔ correcta</span>' : ''}</li>`).join('') + `</ol><span class="${t.ok ? 'ok' : 'mal'}"><b>${a === undefined || a === null ? 'Sin responder' : t.ok ? 'Correcta' : 'Incorrecta'}</b> · ${U.num(t.ok ? ptsP : 0, 0)} / ${U.num(ptsP, 0)} puntos</span></div>`;
     });
+    // Parte práctica: consigna completa, lo que hizo y los criterios de corrección.
+    const ptsPr = CONFIG.pesoPractica / r.practicas.length;
+    h += `<h2>Parte práctica (${CONFIG.pesoPractica} puntos: ${r.practicas.length} ejercicios de ${U.num(ptsPr, 2)} puntos)</h2>`;
+    r.practicas.forEach((p, i) => {
+      const inst = instancia(ex.semilla, p.id), E = ex.practicas[p.id];
+      h += `<h3>Práctica ${i + 1}: ${esc(p.titulo)} · ${U.num(p.sobre10, 1)} / 10 (${U.num(p.sobre10 * ptsPr / 10, 1)} / ${U.num(ptsPr, 2)} puntos)</h3>`;
+      h += `<p class="peq"><b>Consigna propuesta:</b></p><div class="cons">${inst.consigna}</div>`;
+      if (inst.herramienta === 'planilla') {
+        const D = inst.datos, bloq = new Set(D.bloqueadas);
+        if (Object.keys(D.celdas).some(k => !bloq.has(k) && D.celdas[k].raw)) h += `<p class="peq"><b>Planilla tal como se le entregó:</b></p>` + hojaHTML(D, null).replace(/<p class="peq">Celdas grises[\s\S]*$/, '');
+      }
+      h += `<p class="peq"><b>Lo que hizo el estudiante:</b></p>` + (inst.herramienta === 'planilla' ? hojaHTML(inst.datos, E) : trabajo(inst, E));
+      h += '<table class="crit"><tr><th>Criterio de corrección</th><th>Puntos (sobre 10)</th></tr>' + p.criterios.map(c => `<tr><td>${esc(c.texto)}</td><td class="${c.pts >= c.max - 1e-9 ? 'ok' : 'mal'}">${U.num(c.pts, 1)} / ${U.num(c.max, 1)}</td></tr>`).join('') + '</table>';
+    });
+    h += `<table class="firma"><tr><td><span>Firma del docente: ${esc(CONFIG.docente)}</span></td><td><span>Fecha</span></td></tr></table>`;
+    h += `<p class="peq" style="margin-top:14px">Examen corregido automáticamente y enviado al docente el ${fecha(ex.fin)} a las ${hora(ex.fin)} (hora de Uruguay). Versión ${esc(CONFIG.version)}.</p>`;
     return h + '</body></html>';
   }
 
